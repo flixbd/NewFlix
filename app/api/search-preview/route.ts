@@ -1,22 +1,16 @@
-import { NextResponse } from "next/server";
 import { getGenreNames } from "@/components/content/genre-helpers";
+import { mapMediaListToCanonicalCardsValue } from "@/lib/cards";
+import {
+  isPremieredTvByDate,
+  isReleasedMovieByDate,
+} from "@/lib/released-media";
 import {
   Movie,
   TmdbResponse,
   TmdbResponseSchema,
   TvShow,
 } from "@/utils/typings";
-
-type PreviewResult = {
-  id: number;
-  title?: string;
-  name?: string;
-  poster_path: string | null;
-  media_type: string;
-  release_date?: string;
-  first_air_date?: string;
-  genre_names?: string[];
-};
+import { NextResponse } from "next/server";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -56,32 +50,39 @@ export async function GET(request: Request) {
     const data: TmdbResponse<Movie | TvShow> = result.success
       ? result.data
       : rawData;
-    const filteredResults: PreviewResult[] =
+    const filteredResults =
       data.results
-        ?.filter(
-          (item: Movie | TvShow) =>
-            item.poster_path &&
-            (item.media_type === "movie" || item.media_type === "tv"),
-        )
+        ?.filter((item: Movie | TvShow) => {
+          if (!item.poster_path) return false;
+          if (item.media_type === "movie")
+            return isReleasedMovieByDate(item.release_date);
+          if (item.media_type === "tv")
+            return isPremieredTvByDate(item.first_air_date);
+          return false;
+        })
         .slice(0, 8)
         .map((item: Movie | TvShow) => ({
-          id: item.id,
-          title: "title" in item ? item.title : undefined,
-          name: "name" in item ? item.name : undefined,
-          poster_path: item.poster_path,
-          media_type: item.media_type,
-          release_date: "release_date" in item ? item.release_date : undefined,
-          first_air_date:
-            "first_air_date" in item ? item.first_air_date : undefined,
-          genre_names: item.genre_ids
+          ...item,
+          genres: item.genre_ids
             ? getGenreNames(
                 item.genre_ids,
                 item.media_type === "tv" ? "tv" : "movie",
-              )
+              ).map((name, index) => ({
+                id: item.genre_ids?.[index] ?? index,
+                name,
+              }))
             : undefined,
         })) || [];
 
-    return NextResponse.json({ results: filteredResults });
+    return NextResponse.json(
+      { results: mapMediaListToCanonicalCardsValue(filteredResults) },
+      {
+        headers: {
+          "Cache-Control":
+            "public, s-maxage=3600, stale-while-revalidate=86400",
+        },
+      },
+    );
   } catch (error) {
     console.error("Error in search preview API route:", error);
     return NextResponse.json(

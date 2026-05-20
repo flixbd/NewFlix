@@ -1,13 +1,10 @@
 "use client";
 
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import {
-  isMovie,
-  type MediaItem,
-  type Movie,
-  type TvShow,
-} from "@/utils/typings";
-import { useCallback, useEffect, useState } from "react";
+import { getHref } from "@/lib/cards";
+import { hasPosterPath } from "@/lib/media-poster-path";
+import { type MediaItem } from "@/utils/typings";
+import { useEffect, useState } from "react";
 import { ContentCard } from "./content-card";
 import { ContentRowHeader } from "./content-row-header";
 
@@ -41,27 +38,19 @@ export function VirtualizedContentRow({
     }
   }, [initialItems, items]);
 
-  const getItemLink = useCallback((item: MediaItem): string => {
-    const movieItem = isMovie(item) ? (item as unknown as Movie) : null;
-    const tvShowItem = !isMovie(item) ? (item as unknown as TvShow) : null;
-    if (movieItem) return `/movies/${item.id}`;
-    if (tvShowItem) return `/tvshows/${item.id}`;
-    return `#invalid-item-${item.id}`;
-  }, []);
-
   return (
     <div className="mx-4 md:mx-8">
       <ContentRowHeader title={title} href={href} />
 
       <div className="relative">
         <div className="grid grid-cols-4 gap-4">
-          {items.map((item, index) => (
+          {items.filter(hasPosterPath).map((item, index) => (
             <ContentCard
               key={`${item.id}-${index}`}
               item={item}
               isMobile={false}
               rating={item.content_rating || undefined}
-              href={getItemLink(item)}
+              href={getHref(item)}
             />
           ))}
         </div>
@@ -77,8 +66,9 @@ export function VirtualizedContentRow({
                   setIsLoadingMore(true);
                   try {
                     const more = await onLoadMore();
-                    if (more && more.length > 0) {
-                      setItems((prev) => [...prev, ...more]);
+                    const withPosters = more?.filter(hasPosterPath) ?? [];
+                    if (withPosters.length > 0) {
+                      setItems((prev) => [...prev, ...withPosters]);
                     }
                   } catch (error) {
                     console.error("Error loading more items:", error);

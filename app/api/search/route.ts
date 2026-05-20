@@ -1,4 +1,18 @@
-import { Movie, TmdbResponse, TvShow } from "@/utils/typings";
+import {
+  filterReleasedMovies,
+  filterReleasedTvShows,
+} from "@/lib/released-media";
+import {
+  mapMediaListToCanonicalCardsValue,
+  mapPersonToCanonicalCardValue,
+} from "@/lib/cards";
+import {
+  CanonicalMediaCard,
+  CanonicalPersonCard,
+  Movie,
+  TmdbResponse,
+  TvShow,
+} from "@/utils/typings";
 import { NextResponse } from "next/server";
 
 interface Person {
@@ -10,8 +24,8 @@ interface Person {
 }
 
 interface SearchResult {
-  media: Array<Movie | TvShow>;
-  people: Person[];
+  media: CanonicalMediaCard[];
+  people: CanonicalPersonCard[];
   page: number;
   totalPages: number;
   totalResults: number;
@@ -84,10 +98,13 @@ export async function GET(request: Request) {
         media_type: "tv" as const,
       }));
 
-    // Filter out released movies with zero revenue, then combine and sort by popularity
-    const { filterZeroRevenueMovies } = await import("@/utils/content-filters");
+    const { filterZeroRevenueMovies } = await import(
+      "@/lib/movie-revenue-filter"
+    );
     const filteredMovies = filterZeroRevenueMovies(movies);
-    const allMedia = [...filteredMovies, ...tvShows].sort((a, b) => {
+    const releasedMovies = filterReleasedMovies(filteredMovies);
+    const releasedTv = filterReleasedTvShows(tvShows);
+    const allMedia = [...releasedMovies, ...releasedTv].sort((a, b) => {
       const popA = a.popularity || 0;
       const popB = b.popularity || 0;
       return popB - popA;
@@ -149,14 +166,20 @@ export async function GET(request: Request) {
 
     // return structured response
     const result: SearchResult = {
-      media: allMedia,
-      people: people.sort((a, b) => (b.popularity || 0) - (a.popularity || 0)),
+      media: mapMediaListToCanonicalCardsValue(allMedia),
+      people: people
+        .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+        .map((person) => mapPersonToCanonicalCardValue(person as never)),
       page: parseInt(page),
       totalPages,
       totalResults,
     };
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, {
+      headers: {
+        "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400",
+      },
+    });
   } catch (error) {
     console.error("Error in main search API route:", error);
     return NextResponse.json(

@@ -1,13 +1,12 @@
 "use client";
 
 import { WatchlistItem } from "@/app/watchlist/actions";
-import { EpisodeProgressIndicator } from "@/components/watchlist/episode-progress-indicator";
+import { EpisodeProgressIndicator } from "@/components/watchlist/watchlist";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 import { Episode, SeasonDetails } from "@/utils/typings";
 import { Tv } from "lucide-react";
-import Image from "next/legacy/image";
-import { useCallback, useEffect, useState } from "react";
-import { fetchSeasonDetails } from "./tvshow-api";
+import Image from "next/image";
+import { useCallback, useEffect } from "react";
 
 type SeasonEpisodesProps = {
   tvId: string;
@@ -22,32 +21,8 @@ type SeasonEpisodesProps = {
     endEpisode: number;
   };
   watchlistItem: WatchlistItem | null;
+  initialSeasonDetails?: SeasonDetails | null;
 };
-
-function EpisodeCardSkeleton() {
-  return (
-    <div className="bg-gradient-to-r from-white/8 to-white/4 backdrop-blur-sm border border-white/10 rounded-lg p-3 sm:p-4 animate-pulse">
-      <div className="flex">
-        <div className="w-24 h-16 sm:w-32 sm:h-20 rounded overflow-hidden mr-3 sm:mr-4 flex-shrink-0">
-          <div className="w-full h-full bg-gradient-to-br from-white/12 to-white/6 backdrop-blur-md border border-white/20 shadow-lg">
-            <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/5 to-transparent" />
-          </div>
-        </div>
-        <div className="flex-1 space-y-2 min-w-0">
-          <div className="flex justify-between gap-2">
-            <div className="h-3 sm:h-4 w-32 sm:w-48 bg-gradient-to-r from-white/12 to-white/5 backdrop-blur-sm border border-white/10 rounded-sm" />
-            <div className="h-3 sm:h-4 w-12 sm:w-16 bg-gradient-to-r from-white/10 to-white/5 backdrop-blur-sm border border-white/10 rounded-sm flex-shrink-0" />
-          </div>
-          <div className="h-2.5 sm:h-3 w-16 sm:w-20 bg-gradient-to-r from-white/10 to-white/5 backdrop-blur-sm border border-white/10 rounded-sm" />
-          <div className="space-y-1">
-            <div className="h-2.5 sm:h-3 w-full bg-gradient-to-r from-white/8 to-white/4 backdrop-blur-sm border border-white/10 rounded-sm" />
-            <div className="h-2.5 sm:h-3 w-2/3 bg-gradient-to-r from-white/8 to-white/4 backdrop-blur-sm border border-white/10 rounded-sm" />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export function SeasonEpisodes({
   tvId,
@@ -55,28 +30,12 @@ export function SeasonEpisodes({
   episodeRange,
   animeInfo,
   watchlistItem,
+  initialSeasonDetails,
 }: SeasonEpisodesProps) {
-  const [seasonDetails, setSeasonDetails] = useState<SeasonDetails | null>(
-    null,
-  );
-  const [loading, setLoading] = useState(true);
   const { selectedEpisode, setSelectedEpisode } = useEpisodeStore();
 
-  useEffect(() => {
-    const loadSeasonDetails = async () => {
-      setLoading(true);
-      try {
-        const details = await fetchSeasonDetails(tvId, seasonNumber);
-        setSeasonDetails(details);
-      } catch (error) {
-        console.error("Error loading season details:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadSeasonDetails();
-  }, [tvId, seasonNumber]);
+  // use pre-fetched data directly - no loading state needed
+  const seasonDetails = initialSeasonDetails ?? null;
 
   useEffect(() => {
     if (!seasonDetails?.episodes || seasonDetails.episodes.length === 0) {
@@ -131,23 +90,17 @@ export function SeasonEpisodes({
   );
 
   return (
-    <div className="space-y-3 sm:space-y-4 mt-2">
-      <h3 className="text-lg sm:text-xl font-semibold text-foreground">
+    <div className="mt-2 space-y-3 sm:space-y-4">
+      <h3 className="text-lg font-semibold text-foreground sm:text-xl">
         Episodes
       </h3>
-      <div className="min-h-[300px] max-h-[400px] overflow-y-auto pr-1 sm:pr-2">
-        {loading ? (
-          <div className="space-y-3 sm:space-y-4">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <EpisodeCardSkeleton key={i} />
-            ))}
-          </div>
-        ) : !seasonDetails ||
-          !seasonDetails.episodes ||
-          seasonDetails.episodes.length === 0 ? (
-          <div className="h-full flex items-center justify-center">
+      <div className="min-h-[200px]">
+        {!seasonDetails ||
+        !seasonDetails.episodes ||
+        seasonDetails.episodes.length === 0 ? (
+          <div className="flex min-h-[200px] items-center justify-center py-8">
             <div className="text-center space-y-2">
-              <div className="w-12 h-12 sm:w-16 sm:h-16 mx-auto bg-gradient-to-br from-white/10 to-white/5 backdrop-blur-md border border-white/20 rounded-full flex items-center justify-center">
+              <div className="w-12 h-12 sm:w-16 sm:h-16 mx-auto bg-linear-to-br from-white/10 to-white/5 backdrop-blur-md border border-white/20 rounded-full flex items-center justify-center">
                 <Tv size={20} className="sm:size-6 text-muted-foreground" />
               </div>
               <div className="text-muted-foreground text-sm sm:text-base">
@@ -176,7 +129,7 @@ export function SeasonEpisodes({
                   }`}
                 >
                   <div className="flex">
-                    <div className="w-24 h-16 sm:w-32 sm:h-20 rounded overflow-hidden mr-3 sm:mr-4 flex-shrink-0">
+                    <div className="w-24 h-16 sm:w-32 sm:h-20 rounded overflow-hidden mr-3 sm:mr-4 shrink-0">
                       {episode.still_path ? (
                         <Image
                           src={`https://image.tmdb.org/t/p/w300${episode.still_path}`}
@@ -199,7 +152,7 @@ export function SeasonEpisodes({
                         <h4 className="text-foreground font-medium text-sm sm:text-base leading-tight">
                           {episode.episode_number}. {episode.name}
                         </h4>
-                        <div className="text-muted-foreground text-xs sm:text-sm flex-shrink-0">
+                        <div className="text-muted-foreground text-xs sm:text-sm shrink-0">
                           {episode.runtime ? `${episode.runtime} min` : ""}
                         </div>
                       </div>

@@ -16,7 +16,9 @@ export function ContentContainer({
   topSpacing = true,
 }: ContentContainerProps) {
   return (
-    <div className={`w-full pt-12 ${topSpacing ? "mt-4" : ""} ${className}`}>
+    <div
+      className={`w-full ${topSpacing ? "pt-6 md:pt-8" : "pt-0"} ${className}`}
+    >
       {children}
     </div>
   );

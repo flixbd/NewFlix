@@ -1,18 +1,25 @@
 import { movieDb, TMDB_API_KEY, TMDB_BASE_URL } from "@/lib/constants";
+import { filterZeroRevenueMovies } from "@/lib/movie-revenue-filter";
+import { addRomanceFiltering, filterRomanceContent } from "@/lib/romance-media";
 import { logger } from "@/lib/utils";
 import {
-  addRomanceFiltering,
-  buildFilterParams,
-  buildFilterParamsAsync,
-  filterRomanceContent,
-  filterZeroRevenueMovies,
-  getFilterConfig,
-} from "@/utils/content-filters";
+  mapItemsToCanonicalCardsValue,
+  mapMediaListToCanonicalCardsValue,
+  mapMediaToCanonicalCardValue,
+  mapMovieToCanonicalCardValue,
+  mapPersonToCanonicalCardValue,
+  mapTvShowToCanonicalCardValue,
+  type MappableMediaItem,
+} from "@/lib/cards/mappers";
 import {
   Genre,
   GenreSchema,
   Logo,
   LogoSchema,
+  CanonicalMediaCard,
+  CanonicalMovieCard,
+  CanonicalPersonCard,
+  CanonicalTvCard,
   MediaItem,
   MediaItemSchema,
   MovieCategory,
@@ -25,6 +32,7 @@ import {
   TVShowCategory,
   TvShowSchema,
 } from "@/utils/typings";
+import { cache } from "react";
 
 interface Params {
   [key: string]: string;
@@ -58,6 +66,21 @@ interface TmdbCreditsResponse {
   }>;
 }
 
+const emptyTmdbResponse = <T>(): TmdbResponse<T> => ({
+  page: 1,
+  results: [],
+  total_pages: 0,
+  total_results: 0,
+});
+
+const isNetworkFetchError = (error: unknown): boolean => {
+  if (!(error instanceof TypeError)) {
+    return false;
+  }
+
+  return error.message === "fetch failed";
+};
+
 export interface Movie {
   adult: boolean;
   backdrop_path: string;
@@ -90,27 +113,17 @@ export async function buildItemsWithCategories<
       item.genre_ids?.includes(genre.id),
     );
     const categories = itemGenres.map((genre) => genre.name);
-
-    // Combine the item with categories
     const enrichedItem = { ...item, categories };
-
-    // Use the MediaItemSchema to validate and transform
     const result = MediaItemSchema.safeParse(enrichedItem);
 
     if (result.success) {
       return result.data;
-    } else {
-      // If validation fails, we'll still return the item as is
-      // but with proper type assertion to MediaItem
-      logger.warn(
-        `Validation failed for item ${item.id}:`,
-        result.error.message,
-      );
-      return enrichedItem as unknown as MediaItem;
     }
+
+    logger.warn(`Validation failed for item ${item.id}:`, result.error.message);
+    return enrichedItem as unknown as MediaItem;
   });
 
-  // Apply content filtering as a final step
   return filterRomanceContent(filterZeroRevenueMovies(processedItems));
 }
 
@@ -123,7 +136,46 @@ export async function buildMaybeItemsWithCategories<
   return buildItemsWithCategories(items, type);
 }
 
-export async function getCategories(
+export async function mapMovieToCanonicalCard(
+  movie: MappableMediaItem,
+): Promise<CanonicalMovieCard> {
+  return mapMovieToCanonicalCardValue(movie);
+}
+
+export async function mapTvShowToCanonicalCard(
+  show: MappableMediaItem,
+): Promise<CanonicalTvCard> {
+  return mapTvShowToCanonicalCardValue(show);
+}
+
+export async function mapPersonToCanonicalCard(
+  person: MappableMediaItem,
+): Promise<CanonicalPersonCard> {
+  return mapPersonToCanonicalCardValue(person);
+}
+
+export async function mapMediaToCanonicalCard(
+  item: MappableMediaItem,
+  fallbackType?: "movie" | "tv",
+): Promise<CanonicalMediaCard> {
+  return mapMediaToCanonicalCardValue(item, fallbackType);
+}
+
+export async function mapMediaListToCanonicalCards(
+  items: MappableMediaItem[],
+  fallbackType?: "movie" | "tv",
+): Promise<CanonicalMediaCard[]> {
+  return mapMediaListToCanonicalCardsValue(items, fallbackType);
+}
+
+export async function mapItemsToCanonicalCards(
+  items: MappableMediaItem[],
+  fallbackType?: "movie" | "tv",
+) {
+  return mapItemsToCanonicalCardsValue(items, fallbackType);
+}
+
+export const getCategories = cache(async function getCategories(
   type: "movie" | "tv" | "multi",
 ): Promise<Genre[]> {
   if (type === "multi") {
@@ -154,7 +206,7 @@ export async function getCategories(
   const genres = await fetchTMDBData(`/genre/${type}/list`);
   const genresResponse = genres as unknown as TmdbGenreResponse;
   return GenreSchema.array().parse(genresResponse.genres || []);
-}
+});
 
 export const fetchAllData = async () => {
   const [
@@ -174,10 +226,7 @@ export const fetchAllData = async () => {
     ninetiesMovies,
     earlyTwosMovies,
     recentReleases,
-    bingeWorthySeries,
     limitedSeries,
-    realityTV,
-    docuseries,
     fanFavoriteClassicsForHero,
   ] = await Promise.all([
     fetchTMDBData("/movie/popular", {
@@ -312,12 +361,6 @@ export const fetchAllData = async () => {
 
     // TV-Specific
     fetchTMDBData("/discover/tv", {
-      sort_by: "popularity.desc",
-      language: "en-US",
-      include_adult: "false",
-      without_genres: "10749",
-    }), // Binge-Worthy Series
-    fetchTMDBData("/discover/tv", {
       with_type: "5",
       "vote_average.gte": "7.5",
       sort_by: "popularity.desc",
@@ -325,20 +368,6 @@ export const fetchAllData = async () => {
       include_adult: "false",
       without_genres: "10749",
     }), // Limited Series
-    fetchTMDBData("/discover/tv", {
-      with_genres: "10764",
-      sort_by: "popularity.desc",
-      language: "en-US",
-      include_adult: "false",
-      without_genres: "10749",
-    }), // Reality TV
-    fetchTMDBData("/discover/tv", {
-      with_genres: "99",
-      sort_by: "popularity.desc",
-      language: "en-US",
-      include_adult: "false",
-      without_genres: "10749",
-    }), // Docuseries
     // Fetch for Fan Favorite Classics Hero Carousel
     fetchTMDBData("/discover/movie", {
       with_genres: "16|10751|12|878|35|28|10765", // Animation, Family, Adventure, Sci-Fi, Comedy, Action, Sci-Fi & Fantasy
@@ -377,10 +406,7 @@ export const fetchAllData = async () => {
     recentReleases: recentReleases.results,
 
     // TV-Specific
-    bingeWorthySeries: bingeWorthySeries.results,
     limitedSeries: limitedSeries.results,
-    realityTV: realityTV.results,
-    docuseries: docuseries.results,
     fanFavoriteClassicsForHero: fanFavoriteClassicsForHero.results,
   };
 };
@@ -396,15 +422,13 @@ export async function fetchTMDBData<T = MediaItem>(
   }
 
   const url = new URL(`${TMDB_BASE_URL}${endpoint}`);
-  // Always append videos and images for our primary data fetching
-  const appendItems = ["videos", "images"];
+  // Only append videos and images for detail endpoints (e.g. /movie/123 or /tv/123)
+  const appendItems = ["videos", "images", "external_ids"];
 
-  // Check if endpoint is for a specific item (e.g. /movie/123 or /tv/123)
-  // For list endpoints (e.g. /movie/popular), videos/images are not directly available at the top level for each item in the list.
-  // They are typically fetched individually or if the API supports it for lists (TMDB does not for lists in this way).
-  // So, only append videos,images if it's a detail endpoint.
-  // For now, we will append it generally and rely on individual fetching for lists where needed.
-  url.searchParams.append("append_to_response", appendItems.join(","));
+  const isDetailEndpoint = /\/(?:movie|tv)\/\d+(?:\/|$)/.test(endpoint);
+  if (isDetailEndpoint) {
+    url.searchParams.append("append_to_response", appendItems.join(","));
+  }
   url.searchParams.append("api_key", apiKey);
   url.searchParams.append("page", page.toString());
 
@@ -419,9 +443,17 @@ export async function fetchTMDBData<T = MediaItem>(
     }
   }
 
-  const response = await fetch(url.toString(), {
-    next: { revalidate: 3600 }, // cache tmdb responses for 1 hour
-  });
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), {
+      next: { revalidate: 3600 }, // cache tmdb responses for 1 hour
+    });
+  } catch (error) {
+    if (isNetworkFetchError(error)) {
+      return emptyTmdbResponse<T>();
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     logger.error(
@@ -475,23 +507,29 @@ export async function getNumberOfSeasons(
  */
 export async function determineMediaType(id: string | number) {
   try {
-    // First, try to fetch as a movie
+    // Try to fetch as a movie first
     const movieResponse = await fetch(
       `${TMDB_BASE_URL}/movie/${id}?api_key=${TMDB_API_KEY}`,
     );
+
+    if (movieResponse.ok) {
+      const movieData = await movieResponse.json();
+      if (!movieData.success === false) {
+        // TMDB returns success: false for non-existent items
+        return "movie";
+      }
+    }
 
     // If not a movie, try to fetch as a TV show
     const tvResponse = await fetch(
       `${TMDB_BASE_URL}/tv/${id}?api_key=${TMDB_API_KEY}`,
     );
 
-    const movieResponseData = await movieResponse.json();
-    const tvResponseData = await tvResponse.json();
-    if (movieResponseData.media_type === "movie") {
-      return "movie";
-    }
-    if (tvResponseData.media_type === "tv") {
-      return "tv";
+    if (tvResponse.ok) {
+      const tvData = await tvResponse.json();
+      if (!tvData.success === false) {
+        return "tv";
+      }
     }
 
     // If neither worked, return unknown
@@ -897,106 +935,81 @@ export async function fetchTVShowCertification(
   }
 }
 
-// Functions to fetch paginated content for each category
-export async function fetchPaginatedMovies(
-  endpoint: string,
-  params: Params = {},
-  page: number = 1,
-): Promise<MediaItem[]> {
-  try {
-    const data = await fetchTMDBData(
-      endpoint,
-      { ...params, page: page.toString() },
-      page,
-    );
-    return data.results || [];
-  } catch (error) {
-    logger.error(`Error fetching paginated movies from ${endpoint}:`, error);
-    return [];
+const LOGO_ENRICH_CHUNK = 8;
+
+export async function enrichMediaItemsWithLogos<
+  T extends { id: number } & Partial<MediaItem>,
+>(items: T[], mediaType: "movie" | "tv"): Promise<T[]> {
+  if (!items.length) {
+    return items;
   }
+
+  const out: T[] = [];
+
+  for (let i = 0; i < items.length; i += LOGO_ENRICH_CHUNK) {
+    const slice = items.slice(i, i + LOGO_ENRICH_CHUNK);
+    const batch = await Promise.all(
+      slice.map(async (item) => {
+        try {
+          const detailedData = await fetchTMDBData<{ logos?: unknown[] }>(
+            `/${mediaType}/${item.id}/images`,
+          );
+          const logos = detailedData.logos;
+          let logo: Logo | undefined;
+          if (Array.isArray(logos) && logos.length > 0) {
+            const pick =
+              logos.find((candidate) => {
+                if (
+                  typeof candidate !== "object" ||
+                  candidate === null ||
+                  !("iso_639_1" in candidate)
+                ) {
+                  return false;
+                }
+                return candidate.iso_639_1 === "en";
+              }) ?? logos[0];
+            const logoResult = LogoSchema.safeParse(pick);
+            if (logoResult.success) {
+              logo = logoResult.data;
+            }
+          }
+          return { ...item, logo } as T;
+        } catch (error) {
+          if (isNetworkFetchError(error)) {
+            return item;
+          }
+          logger.error(
+            `enrichMediaItemsWithLogos failed for ${mediaType} ${item.id}:`,
+            error,
+          );
+          return item;
+        }
+      }),
+    );
+    out.push(...batch);
+  }
+
+  return out;
 }
 
-export async function fetchPaginatedCategory(
-  category: string,
-  type: "movie" | "tv",
-  page: number = 1,
-): Promise<MediaItem[]> {
-  try {
-    // Check if this filter has a custom fetch function first
-    const filter = getFilterConfig(category);
-    if (filter?.fetchConfig.customFetch) {
-      const result = await filter.fetchConfig.customFetch(page);
-      return result.results || [];
-    }
-
-    // Check if the filter has keyword strings that need resolution
-    const hasKeywordStrings =
-      filter?.fetchConfig.params?.with_keywords &&
-      !filter.fetchConfig.params.with_keywords.match(/^\d+(\|\d+)*$/);
-
-    // Use async version if keywords need resolution, otherwise use sync version
-    const filterConfig = hasKeywordStrings
-      ? await buildFilterParamsAsync(category)
-      : buildFilterParams(category);
-
-    // If we have a valid filter configuration, use it
-    if (filterConfig.endpoint && Object.keys(filterConfig.params).length > 0) {
-      // Add page parameter
-      const params = {
-        ...filterConfig.params,
-        page: page.toString(),
-      };
-
-      const results = await fetchPaginatedMovies(
-        filterConfig.endpoint,
-        params,
-        page,
-      );
-
-      return results;
-    }
-
-    // Otherwise fall back to the original logic
-    // Use standard params for all requests
-    const baseParams = {
-      language: "en-US",
-      include_adult: "false",
-    };
-
-    // Add region param for movies only (TV shows might be international but in English)
-    const params =
-      type === "movie" ? { ...baseParams, region: "US" } : baseParams;
-
-    let results: MediaItem[] = [];
-
-    // Handle standard categories
-    if (category === "popular") {
-      results = await fetchPaginatedMovies(`/${type}/popular`, params, page);
-    } else if (category === "top_rated") {
-      results = await fetchPaginatedMovies(`/${type}/top_rated`, params, page);
-    } else if (category === "upcoming" && type === "movie") {
-      results = await fetchPaginatedMovies("/movie/upcoming", params, page);
-    } else if (category === "now_playing" && type === "movie") {
-      results = await fetchPaginatedMovies("/movie/now_playing", params, page);
-    } else if (category === "on_the_air" && type === "tv") {
-      results = await fetchPaginatedMovies("/tv/on_the_air", params, page);
-    } else {
-      // For other categories, use discover endpoint with basic parameters
-      results = await fetchPaginatedMovies(
-        `/discover/${type}`,
-        {
-          ...params,
-          sort_by: "popularity.desc",
-        },
-        page,
-      );
-    }
-
-    return results;
-  } catch (error) {
-    logger.error(`Error fetching paginated category ${category}:`, error);
-    return [];
+export async function enrichAboveFoldMediaItemsWithLogos<
+  T extends { id: number } & Partial<MediaItem>,
+>(items: T[], mediaType: "movie" | "tv", aboveFoldCount: number): Promise<T[]> {
+  if (!items.length || aboveFoldCount <= 0) {
+    return items;
   }
+
+  if (items.length <= aboveFoldCount) {
+    return enrichMediaItemsWithLogos(items, mediaType);
+  }
+
+  const aboveFoldItems = items.slice(0, aboveFoldCount);
+  const belowFoldItems = items.slice(aboveFoldCount);
+  const enrichedAboveFold = await enrichMediaItemsWithLogos(
+    aboveFoldItems,
+    mediaType,
+  );
+  return [...enrichedAboveFold, ...belowFoldItems];
 }
 
 export async function fetchAndEnrichMediaItems<
